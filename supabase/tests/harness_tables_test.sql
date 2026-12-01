@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(59);
+SELECT plan(73);
 
 -- Inserts below run as postgres, the role that bypasses row level security.
 SET LOCAL ROLE postgres;
@@ -31,6 +31,46 @@ SELECT throws_ok(
   '23514',
   'new row for relation "prompt_versions" violates check constraint "prompt_versions_content_or_hash"',
   'a prompt version rejects blank content and a blank hash'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.prompt_versions (name, version, content)
+    VALUES ('next-best-action', '5', chr(9))
+  $$,
+  '23514',
+  'new row for relation "prompt_versions" violates check constraint "prompt_versions_content_or_hash"',
+  'a prompt version rejects tab-only content'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.prompt_versions (name, version, content)
+    VALUES ('next-best-action', '6', chr(160))
+  $$,
+  '23514',
+  'new row for relation "prompt_versions" violates check constraint "prompt_versions_content_or_hash"',
+  'a prompt version rejects chr(160)-only content'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.prompt_versions (name, version, content_hash)
+    VALUES ('next-best-action', '7', chr(9))
+  $$,
+  '23514',
+  'new row for relation "prompt_versions" violates check constraint "prompt_versions_content_or_hash"',
+  'a prompt version rejects a tab-only hash'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.prompt_versions (name, version, content_hash)
+    VALUES ('next-best-action', '8', chr(160))
+  $$,
+  '23514',
+  'new row for relation "prompt_versions" violates check constraint "prompt_versions_content_or_hash"',
+  'a prompt version rejects a chr(160)-only hash'
 );
 
 INSERT INTO public.prompt_versions (id, name, version, content)
@@ -318,6 +358,38 @@ SELECT throws_ok(
 
 SELECT throws_ok(
   $$
+    INSERT INTO public.runs (rep_id, trigger, status, prompt_version_id, cost_usd)
+    VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'manual',
+      'running',
+      '11111111-1111-4111-8111-111111111111',
+      'Infinity'::numeric
+    )
+  $$,
+  '23514',
+  'new row for relation "runs" violates check constraint "runs_cost_nonnegative"',
+  'runs.cost_usd rejects Infinity'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.runs (rep_id, trigger, status, prompt_version_id, cost_usd)
+    VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'manual',
+      'running',
+      '11111111-1111-4111-8111-111111111111',
+      'Inf'::numeric
+    )
+  $$,
+  '23514',
+  'new row for relation "runs" violates check constraint "runs_cost_nonnegative"',
+  'runs.cost_usd rejects Inf'
+);
+
+SELECT throws_ok(
+  $$
     INSERT INTO public.steps (run_id, kind, tokens)
     VALUES ('22222222-2222-4222-8222-222222222222', 'reflect', -1)
   $$,
@@ -354,6 +426,26 @@ SELECT throws_ok(
   '23514',
   'new row for relation "steps" violates check constraint "steps_cost_nonnegative"',
   'steps.cost_usd rejects NaN'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind, cost_usd)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect', 'Infinity'::numeric)
+  $$,
+  '23514',
+  'new row for relation "steps" violates check constraint "steps_cost_nonnegative"',
+  'steps.cost_usd rejects Infinity'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind, cost_usd)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect', 'Inf'::numeric)
+  $$,
+  '23514',
+  'new row for relation "steps" violates check constraint "steps_cost_nonnegative"',
+  'steps.cost_usd rejects Inf'
 );
 
 INSERT INTO public.runs (id, rep_id, trigger, status, prompt_version_id)
@@ -462,7 +554,7 @@ SELECT is_empty(
       VALUES ('prompt_versions'), ('runs'), ('steps')
     ) AS t(table_name)
     CROSS JOIN (
-      VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')
+      VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('MAINTAIN')
     ) AS p(privilege_name)
     WHERE has_table_privilege(
       r.role_name,
@@ -470,7 +562,7 @@ SELECT is_empty(
       p.privilege_name
     )
   $$,
-  'anon and authenticated lack select, insert, update, delete, and truncate'
+  'anon and authenticated lack select, insert, update, delete, truncate, and maintain'
 );
 
 SET LOCAL ROLE anon;
@@ -581,6 +673,24 @@ SELECT throws_ok(
   NULL,
   'anon cannot truncate steps'
 );
+SELECT throws_ok(
+  $$LOCK TABLE public.prompt_versions IN ACCESS EXCLUSIVE MODE$$,
+  '42501',
+  NULL,
+  'anon cannot lock prompt_versions'
+);
+SELECT throws_ok(
+  $$LOCK TABLE public.runs IN ACCESS EXCLUSIVE MODE$$,
+  '42501',
+  NULL,
+  'anon cannot lock runs'
+);
+SELECT throws_ok(
+  $$LOCK TABLE public.steps IN ACCESS EXCLUSIVE MODE$$,
+  '42501',
+  NULL,
+  'anon cannot lock steps'
+);
 
 SET LOCAL ROLE authenticated;
 
@@ -689,6 +799,24 @@ SELECT throws_ok(
   '42501',
   NULL,
   'authenticated cannot truncate steps'
+);
+SELECT throws_ok(
+  $$LOCK TABLE public.prompt_versions IN ACCESS EXCLUSIVE MODE$$,
+  '42501',
+  NULL,
+  'authenticated cannot lock prompt_versions'
+);
+SELECT throws_ok(
+  $$LOCK TABLE public.runs IN ACCESS EXCLUSIVE MODE$$,
+  '42501',
+  NULL,
+  'authenticated cannot lock runs'
+);
+SELECT throws_ok(
+  $$LOCK TABLE public.steps IN ACCESS EXCLUSIVE MODE$$,
+  '42501',
+  NULL,
+  'authenticated cannot lock steps'
 );
 
 RESET ROLE;

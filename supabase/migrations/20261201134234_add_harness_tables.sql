@@ -10,8 +10,14 @@ create table public.prompt_versions (
   created_at timestamptz not null default now(),
   constraint prompt_versions_name_version_key unique (name, version),
   constraint prompt_versions_content_or_hash check (
-    nullif(btrim(content), '') is not null
-    or nullif(btrim(content_hash), '') is not null
+    nullif(
+      btrim(content, E' \t\n\r\f\v' || chr(160) || chr(8239) || chr(12288) || chr(8203)),
+      ''
+    ) is not null
+    or nullif(
+      btrim(content_hash, E' \t\n\r\f\v' || chr(160) || chr(8239) || chr(12288) || chr(8203)),
+      ''
+    ) is not null
   )
 );
 
@@ -30,9 +36,13 @@ create table public.runs (
   tokens integer,
   cost_usd numeric,
   constraint runs_tokens_nonnegative check (tokens is null or tokens >= 0),
-  -- numeric NaN compares equal to itself and is greater than every finite value.
+  -- numeric NaN and Infinity compare as greater than every finite value.
   constraint runs_cost_nonnegative check (
-    cost_usd is null or (cost_usd >= 0 and cost_usd <> 'NaN'::numeric)
+    cost_usd is null or (
+      cost_usd >= 0
+      and cost_usd <> 'NaN'::numeric
+      and cost_usd <> 'Infinity'::numeric
+    )
   )
 );
 
@@ -54,9 +64,13 @@ create table public.steps (
   ),
   constraint steps_tokens_nonnegative check (tokens is null or tokens >= 0),
   constraint steps_latency_nonnegative check (latency_ms is null or latency_ms >= 0),
-  -- numeric NaN compares equal to itself and is greater than every finite value.
+  -- numeric NaN and Infinity compare as greater than every finite value.
   constraint steps_cost_nonnegative check (
-    cost_usd is null or (cost_usd >= 0 and cost_usd <> 'NaN'::numeric)
+    cost_usd is null or (
+      cost_usd >= 0
+      and cost_usd <> 'NaN'::numeric
+      and cost_usd <> 'Infinity'::numeric
+    )
   ),
   constraint steps_id_run_id_key unique (id, run_id),
   constraint steps_parent_step_id_fkey foreign key (parent_step_id, run_id)
