@@ -7,6 +7,15 @@ export type SupabasePublicEnv = {
 const URL_NAME = "NEXT_PUBLIC_SUPABASE_URL";
 const ANON_KEY_NAME = "NEXT_PUBLIC_SUPABASE_ANON_KEY";
 
+// Next.js inlines a public env var only when source code reads process.env.NEXT_PUBLIC_*
+// by that literal name. A dynamic lookup on the process.env object stays empty in the browser.
+export function readProcessSupabasePublicEnv(): SupabasePublicEnv {
+  return {
+    NEXT_PUBLIC_SUPABASE_URL: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  };
+}
+
 export function readSupabasePublicEnv(env: SupabasePublicEnv): {
   url: string;
   anonKey: string;

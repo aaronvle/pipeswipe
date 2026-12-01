@@ -1,6 +1,10 @@
-import { expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { createClient as createBrowserClient } from "../lib/supabase/client";
 import { createClient as createServerClient } from "../lib/supabase/server";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const localEnv = {
   NEXT_PUBLIC_SUPABASE_URL: "http://127.0.0.1:54321",
@@ -27,6 +31,25 @@ test("browser client is created from the public env", () => {
 
   expect(typeof client.from).toBe("function");
   expect(typeof client.auth.getSession).toBe("function");
+});
+
+test("browser client reads public env from process.env by default", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:54321");
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "local-anon-key");
+
+  const client = createBrowserClient();
+
+  expect(typeof client.from).toBe("function");
+  expect(typeof client.auth.getSession).toBe("function");
+});
+
+test("browser client throws when public env is unset", () => {
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", undefined);
+  vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", undefined);
+
+  expect(() => createBrowserClient()).toThrowError(
+    /Missing Supabase environment variables: NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY/,
+  );
 });
 
 test("server client rejects missing public env before it reads cookies", async () => {

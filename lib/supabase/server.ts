@@ -1,6 +1,10 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import { readSupabasePublicEnv, type SupabasePublicEnv } from "./env";
+import {
+  readProcessSupabasePublicEnv,
+  readSupabasePublicEnv,
+  type SupabasePublicEnv,
+} from "./env";
 
 type CookieStore = {
   getAll: () => { name: string; value: string }[];
@@ -8,7 +12,7 @@ type CookieStore = {
 };
 
 export async function createClient(
-  env: SupabasePublicEnv = process.env,
+  env: SupabasePublicEnv = readProcessSupabasePublicEnv(),
   cookieStore?: CookieStore,
 ) {
   const { url, anonKey } = readSupabasePublicEnv(env);
