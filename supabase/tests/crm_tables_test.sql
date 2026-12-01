@@ -1,5 +1,5 @@
 begin;
-select plan(38);
+select plan(68);
 
 select has_table('public', 'reps', 'reps table exists');
 select has_table('public', 'accounts', 'accounts table exists');
@@ -160,20 +160,8 @@ select ok(
   and exists (
     select 1 from information_schema.columns
     where table_schema = 'public' and table_name = 'contacts' and column_name = 'seniority'
-  )
-  and exists (
-    select 1 from information_schema.columns
-    where table_schema = 'public' and table_name = 'signals' and column_name = 'touches'
-  )
-  and exists (
-    select 1 from information_schema.columns
-    where table_schema = 'public' and table_name = 'signals' and column_name = 'sessions'
-  )
-  and exists (
-    select 1 from information_schema.columns
-    where table_schema = 'public' and table_name = 'signals' and column_name = 'page_views'
   ),
-  'accounts, contacts, and signals have the requested columns'
+  'accounts and contacts have the requested columns'
 );
 
 select is_empty(
@@ -193,6 +181,150 @@ select is_empty(
       )
   $$,
   'every foreign key column is indexed'
+);
+
+select ok(
+  (
+    select is_nullable = 'YES'
+    from information_schema.columns
+    where table_schema = 'public' and table_name = 'reps' and column_name = 'name'
+  )
+  and (
+    select is_nullable = 'YES'
+    from information_schema.columns
+    where table_schema = 'public' and table_name = 'contacts' and column_name = 'name'
+  )
+  and (
+    select is_nullable = 'YES'
+    from information_schema.columns
+    where table_schema = 'public' and table_name = 'deals' and column_name = 'name'
+  ),
+  'rep, contact, and deal names are nullable'
+);
+
+select ok(
+  (
+    select is_nullable = 'YES'
+    from information_schema.columns
+    where table_schema = 'public' and table_name = 'signals' and column_name = 'account_id'
+  )
+  and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'signals'
+      and column_name = 'lead_id'
+      and is_nullable = 'YES'
+  )
+  and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'signals'
+      and column_name = 'signal_type'
+      and is_nullable = 'NO'
+      and data_type = 'text'
+  )
+  and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'signals'
+      and column_name = 'properties'
+      and is_nullable = 'NO'
+      and data_type = 'jsonb'
+  )
+  and not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'signals'
+      and column_name in ('touches', 'sessions', 'page_views')
+  ),
+  'signals are one event per row'
+);
+
+select ok(
+  exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'deals'
+      and column_name = 'lead_id'
+      and is_nullable = 'YES'
+  )
+  and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public'
+      and table_name = 'activities'
+      and column_name = 'outcome'
+      and data_type = 'text'
+      and is_nullable = 'YES'
+  ),
+  'deals.lead_id and activities.outcome exist'
+);
+
+select is(
+  (
+    select count(*)::integer
+    from pg_trigger as tg
+    join pg_class as c on c.oid = tg.tgrelid
+    join pg_namespace as n on n.oid = c.relnamespace
+    join pg_proc as p on p.oid = tg.tgfoid
+    join pg_namespace as pn on pn.oid = p.pronamespace
+    where n.nspname = 'public'
+      and not tg.tgisinternal
+      and c.relname in (
+        'reps',
+        'accounts',
+        'contacts',
+        'leads',
+        'deals',
+        'activities',
+        'signals'
+      )
+      and pn.nspname = 'extensions'
+      and p.proname = 'moddatetime'
+      and (tg.tgtype & 2) = 2
+      and (tg.tgtype & 16) = 16
+  ),
+  7,
+  'each crm table has a before update extensions.moddatetime trigger'
+);
+
+select is_empty(
+  $$
+    select r.role_name, t.table_name, p.privilege_name
+    from (values ('anon'), ('authenticated')) as r(role_name)
+    cross join (
+      values
+        ('reps'),
+        ('accounts'),
+        ('contacts'),
+        ('leads'),
+        ('deals'),
+        ('activities'),
+        ('signals')
+    ) as t(table_name)
+    cross join (
+      values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')
+    ) as p(privilege_name)
+    where has_table_privilege(
+      r.role_name,
+      format('%I.%I', 'public', t.table_name),
+      p.privilege_name
+    )
+  $$,
+  'anon and authenticated lack select, insert, update, delete, and truncate on crm tables'
+);
+
+select is_empty(
+  $$
+    select c.relname, r.rolname, priv.privilege_type
+    from pg_class as c
+    join pg_namespace as n on n.oid = c.relnamespace
+    join lateral aclexplode(c.relacl) as priv on true
+    join pg_roles as r on r.oid = priv.grantee
+    where n.nspname = 'public'
+      and c.relkind = 'r'
+      and r.rolname in ('anon', 'authenticated')
+  $$,
+  'no ordinary public table grants a privilege to anon or authenticated'
 );
 
 insert into public.reps (id, source, source_id, name, email)
@@ -227,7 +359,7 @@ insert into public.contacts (
   'synthetic',
   'contact-1',
   '22222222-2222-4222-8222-222222222222',
-  'Casey Synthetic',
+  null,
   'casey.synthetic@example.com',
   'buyer',
   'director'
@@ -246,22 +378,24 @@ insert into public.leads (
 );
 
 insert into public.deals (
-  id, source, source_id, account_id, contact_id, owner_rep_id, name, stage, amount
+  id, source, source_id, account_id, lead_id, contact_id, owner_rep_id,
+  name, stage, amount
 ) values (
   '55555555-5555-4555-8555-555555555555',
   'synthetic',
   'deal-1',
   '22222222-2222-4222-8222-222222222222',
+  '44444444-4444-4444-8444-444444444444',
   '33333333-3333-4333-8333-333333333333',
   '11111111-1111-4111-8111-111111111111',
-  'Synthetic expansion',
+  null,
   'qualify',
   12000
 );
 
 insert into public.activities (
   id, source, source_id, rep_id, account_id, contact_id, lead_id, deal_id,
-  activity_type, occurred_at
+  activity_type, outcome, occurred_at
 ) values (
   '66666666-6666-4666-8666-666666666666',
   'synthetic',
@@ -272,20 +406,22 @@ insert into public.activities (
   '44444444-4444-4444-8444-444444444444',
   '55555555-5555-4555-8555-555555555555',
   'email',
+  'sent',
   '2026-01-15 15:00:00+00'
 );
 
 insert into public.signals (
-  id, source, source_id, account_id, contact_id, touches, sessions, page_views, occurred_at
+  id, source, source_id, account_id, contact_id, lead_id, signal_type,
+  properties, occurred_at
 ) values (
   '77777777-7777-4777-8777-777777777777',
   'synthetic',
   'signal-1',
   '22222222-2222-4222-8222-222222222222',
   '33333333-3333-4333-8333-333333333333',
-  3,
-  2,
-  11,
+  '44444444-4444-4444-8444-444444444444',
+  'page_view',
+  '{"path": "/pricing"}'::jsonb,
   '2026-01-15 15:00:00+00'
 );
 
@@ -314,10 +450,45 @@ select throws_ok(
   'contacts.account_id rejects an unknown account'
 );
 
+select throws_ok(
+  $$
+    insert into public.reps (source, source_id)
+    values ('   ', 'rep-blank')
+  $$,
+  '23514',
+  null,
+  'reps rejects a blank source'
+);
+
+select throws_ok(
+  $$
+    insert into public.deals (source, source_id, account_id, amount)
+    values (
+      'synthetic',
+      'deal-negative',
+      '22222222-2222-4222-8222-222222222222',
+      -1
+    )
+  $$,
+  '23514',
+  null,
+  'deals.amount rejects a negative value'
+);
+
+select throws_ok(
+  $$
+    insert into public.signals (source, source_id, signal_type)
+    values ('synthetic', 'signal-bad', 'email')
+  $$,
+  '23514',
+  null,
+  'signals.signal_type allows touch, session, and page_view'
+);
+
 set local role service_role;
 
 insert into public.reps (source, source_id, name)
-values ('synthetic', 'rep-service', 'Service Synthetic');
+values ('synthetic', 'rep-service', null);
 
 reset role;
 
@@ -355,6 +526,125 @@ select is(
   (select count(*)::integer from public.signals),
   1,
   'postgres sees the seeded signal'
+);
+
+alter table public.reps disable trigger reps_set_updated_at;
+update public.reps
+set updated_at = '2000-01-01 00:00:00+00'
+where id = '11111111-1111-4111-8111-111111111111';
+alter table public.reps enable trigger reps_set_updated_at;
+update public.reps
+set email = 'riley.updated@example.com'
+where id = '11111111-1111-4111-8111-111111111111';
+select ok(
+  (
+    select updated_at > timestamptz '2000-01-01 00:00:00+00'
+    from public.reps
+    where id = '11111111-1111-4111-8111-111111111111'
+  ),
+  'reps.updated_at moves on update'
+);
+
+alter table public.accounts disable trigger accounts_set_updated_at;
+update public.accounts
+set updated_at = '2000-01-01 00:00:00+00'
+where id = '22222222-2222-4222-8222-222222222222';
+alter table public.accounts enable trigger accounts_set_updated_at;
+update public.accounts
+set segment = 'enterprise'
+where id = '22222222-2222-4222-8222-222222222222';
+select ok(
+  (
+    select updated_at > timestamptz '2000-01-01 00:00:00+00'
+    from public.accounts
+    where id = '22222222-2222-4222-8222-222222222222'
+  ),
+  'accounts.updated_at moves on update'
+);
+
+alter table public.contacts disable trigger contacts_set_updated_at;
+update public.contacts
+set updated_at = '2000-01-01 00:00:00+00'
+where id = '33333333-3333-4333-8333-333333333333';
+alter table public.contacts enable trigger contacts_set_updated_at;
+update public.contacts
+set role = 'champion'
+where id = '33333333-3333-4333-8333-333333333333';
+select ok(
+  (
+    select updated_at > timestamptz '2000-01-01 00:00:00+00'
+    from public.contacts
+    where id = '33333333-3333-4333-8333-333333333333'
+  ),
+  'contacts.updated_at moves on update'
+);
+
+alter table public.leads disable trigger leads_set_updated_at;
+update public.leads
+set updated_at = '2000-01-01 00:00:00+00'
+where id = '44444444-4444-4444-8444-444444444444';
+alter table public.leads enable trigger leads_set_updated_at;
+update public.leads
+set status = 'working'
+where id = '44444444-4444-4444-8444-444444444444';
+select ok(
+  (
+    select updated_at > timestamptz '2000-01-01 00:00:00+00'
+    from public.leads
+    where id = '44444444-4444-4444-8444-444444444444'
+  ),
+  'leads.updated_at moves on update'
+);
+
+alter table public.deals disable trigger deals_set_updated_at;
+update public.deals
+set updated_at = '2000-01-01 00:00:00+00'
+where id = '55555555-5555-4555-8555-555555555555';
+alter table public.deals enable trigger deals_set_updated_at;
+update public.deals
+set stage = 'propose'
+where id = '55555555-5555-4555-8555-555555555555';
+select ok(
+  (
+    select updated_at > timestamptz '2000-01-01 00:00:00+00'
+    from public.deals
+    where id = '55555555-5555-4555-8555-555555555555'
+  ),
+  'deals.updated_at moves on update'
+);
+
+alter table public.activities disable trigger activities_set_updated_at;
+update public.activities
+set updated_at = '2000-01-01 00:00:00+00'
+where id = '66666666-6666-4666-8666-666666666666';
+alter table public.activities enable trigger activities_set_updated_at;
+update public.activities
+set outcome = 'replied'
+where id = '66666666-6666-4666-8666-666666666666';
+select ok(
+  (
+    select updated_at > timestamptz '2000-01-01 00:00:00+00'
+    from public.activities
+    where id = '66666666-6666-4666-8666-666666666666'
+  ),
+  'activities.updated_at moves on update'
+);
+
+alter table public.signals disable trigger signals_set_updated_at;
+update public.signals
+set updated_at = '2000-01-01 00:00:00+00'
+where id = '77777777-7777-4777-8777-777777777777';
+alter table public.signals enable trigger signals_set_updated_at;
+update public.signals
+set properties = '{"path": "/demo"}'::jsonb
+where id = '77777777-7777-4777-8777-777777777777';
+select ok(
+  (
+    select updated_at > timestamptz '2000-01-01 00:00:00+00'
+    from public.signals
+    where id = '77777777-7777-4777-8777-777777777777'
+  ),
+  'signals.updated_at moves on update'
 );
 
 set local role anon;
@@ -402,6 +692,49 @@ select throws_ok(
   'anon cannot read signals'
 );
 
+select throws_ok(
+  $$truncate table public.reps$$,
+  '42501',
+  null,
+  'anon cannot truncate reps'
+);
+select throws_ok(
+  $$truncate table public.accounts$$,
+  '42501',
+  null,
+  'anon cannot truncate accounts'
+);
+select throws_ok(
+  $$truncate table public.contacts$$,
+  '42501',
+  null,
+  'anon cannot truncate contacts'
+);
+select throws_ok(
+  $$truncate table public.leads$$,
+  '42501',
+  null,
+  'anon cannot truncate leads'
+);
+select throws_ok(
+  $$truncate table public.deals$$,
+  '42501',
+  null,
+  'anon cannot truncate deals'
+);
+select throws_ok(
+  $$truncate table public.activities$$,
+  '42501',
+  null,
+  'anon cannot truncate activities'
+);
+select throws_ok(
+  $$truncate table public.signals$$,
+  '42501',
+  null,
+  'anon cannot truncate signals'
+);
+
 reset role;
 set local role authenticated;
 
@@ -446,6 +779,49 @@ select throws_ok(
   '42501',
   null,
   'authenticated cannot read signals'
+);
+
+select throws_ok(
+  $$truncate table public.reps$$,
+  '42501',
+  null,
+  'authenticated cannot truncate reps'
+);
+select throws_ok(
+  $$truncate table public.accounts$$,
+  '42501',
+  null,
+  'authenticated cannot truncate accounts'
+);
+select throws_ok(
+  $$truncate table public.contacts$$,
+  '42501',
+  null,
+  'authenticated cannot truncate contacts'
+);
+select throws_ok(
+  $$truncate table public.leads$$,
+  '42501',
+  null,
+  'authenticated cannot truncate leads'
+);
+select throws_ok(
+  $$truncate table public.deals$$,
+  '42501',
+  null,
+  'authenticated cannot truncate deals'
+);
+select throws_ok(
+  $$truncate table public.activities$$,
+  '42501',
+  null,
+  'authenticated cannot truncate activities'
+);
+select throws_ok(
+  $$truncate table public.signals$$,
+  '42501',
+  null,
+  'authenticated cannot truncate signals'
 );
 
 reset role;
