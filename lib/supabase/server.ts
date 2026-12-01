@@ -1,37 +1,29 @@
-import { createServerClient } from "@supabase/ssr";
-import { cookies } from "next/headers";
-import {
-  readProcessSupabasePublicEnv,
-  readSupabasePublicEnv,
-  type SupabasePublicEnv,
-} from "./env";
+import { createServerClient } from '@supabase/ssr'
+import { cookies } from 'next/headers'
 
-type CookieStore = {
-  getAll: () => { name: string; value: string }[];
-  set: (name: string, value: string, options?: Record<string, unknown>) => void;
-};
+export async function createClient() {
+  const cookieStore = await cookies()
 
-export async function createClient(
-  env: SupabasePublicEnv = readProcessSupabasePublicEnv(),
-  cookieStore?: CookieStore,
-) {
-  const { url, anonKey } = readSupabasePublicEnv(env);
-  const store = cookieStore ?? (await cookies());
-
-  return createServerClient(url, anonKey, {
-    cookies: {
-      getAll() {
-        return store.getAll();
+  return createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll()
+        },
+        setAll(cookiesToSet) {
+          try {
+            cookiesToSet.forEach(({ name, value, options }) =>
+              cookieStore.set(name, value, options)
+            )
+          } catch {
+            // The `setAll` method was called from a Server Component.
+            // This can be ignored if you have a proxy refreshing
+            // user sessions.
+          }
+        },
       },
-      setAll(cookiesToSet) {
-        try {
-          cookiesToSet.forEach(({ name, value, options }) => {
-            store.set(name, value, options);
-          });
-        } catch {
-          // Server Components cannot write cookies. Session refresh belongs in a proxy.
-        }
-      },
-    },
-  });
+    }
+  )
 }
