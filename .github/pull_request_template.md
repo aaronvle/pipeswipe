@@ -1,14 +1,10 @@
 ## Summary
 
-<!-- What this change does. -->
+<!-- What this change does and why. -->
 
-## Plain-English walkthrough
+## Changes
 
-<!-- What changed, why it is built this way, the risky part, and what the checks prove. -->
-
-## You'll learn
-
-<!-- The idea this change introduces, in two to four sentences. -->
+<!-- Bullet list of the notable changes. -->
 
 ## Testing
 
