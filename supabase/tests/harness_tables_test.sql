@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(24);
+SELECT plan(59);
 
 -- Inserts below run as postgres, the role that bypasses row level security.
 SET LOCAL ROLE postgres;
@@ -21,6 +21,16 @@ SELECT throws_ok(
   '23514',
   'new row for relation "prompt_versions" violates check constraint "prompt_versions_content_or_hash"',
   'a prompt version requires content or a hash'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.prompt_versions (name, version, content, content_hash)
+    VALUES ('next-best-action', '4', '   ', '  ')
+  $$,
+  '23514',
+  'new row for relation "prompt_versions" violates check constraint "prompt_versions_content_or_hash"',
+  'a prompt version rejects blank content and a blank hash'
 );
 
 INSERT INTO public.prompt_versions (id, name, version, content)
@@ -169,6 +179,18 @@ VALUES
     20,
     0.002345,
     NULL
+  ),
+  (
+    '55555555-5555-4555-8555-555555555555',
+    '22222222-2222-4222-8222-222222222222',
+    '44444444-4444-4444-8444-444444444444',
+    'reflect',
+    '{"note":"synthetic"}'::jsonb,
+    '{"ok":true}'::jsonb,
+    5,
+    4,
+    0.000100,
+    NULL
   );
 
 SELECT lives_ok(
@@ -210,6 +232,22 @@ SELECT results_eq(
   'postgres can read nested steps with tokens and cost'
 );
 
+SELECT results_eq(
+  $$
+    SELECT grandchild.kind, child.kind, root.kind
+    FROM public.steps AS grandchild
+    JOIN public.steps AS child
+      ON child.id = grandchild.parent_step_id
+     AND child.run_id = grandchild.run_id
+    JOIN public.steps AS root
+      ON root.id = child.parent_step_id
+     AND root.run_id = child.run_id
+    WHERE grandchild.id = '55555555-5555-4555-8555-555555555555'
+  $$,
+  $$VALUES ('reflect'::text, 'tool_call'::text, 'llm_call'::text)$$,
+  'postgres can read a three-level step tree in one run'
+);
+
 SELECT throws_ok(
   $$
     INSERT INTO public.steps (run_id, kind)
@@ -228,6 +266,124 @@ SELECT throws_ok(
   '23503',
   'update or delete on table "prompt_versions" violates foreign key constraint "runs_prompt_version_id_fkey" on table "runs"',
   'a prompt version referenced by a run cannot be deleted'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.runs (rep_id, trigger, status, prompt_version_id, tokens)
+    VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'manual',
+      'running',
+      '11111111-1111-4111-8111-111111111111',
+      -1
+    )
+  $$,
+  '23514',
+  'new row for relation "runs" violates check constraint "runs_tokens_nonnegative"',
+  'runs.tokens rejects a negative value'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.runs (rep_id, trigger, status, prompt_version_id, cost_usd)
+    VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'manual',
+      'running',
+      '11111111-1111-4111-8111-111111111111',
+      -0.01
+    )
+  $$,
+  '23514',
+  'new row for relation "runs" violates check constraint "runs_cost_nonnegative"',
+  'runs.cost_usd rejects a negative value'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.runs (rep_id, trigger, status, prompt_version_id, cost_usd)
+    VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'manual',
+      'running',
+      '11111111-1111-4111-8111-111111111111',
+      'NaN'::numeric
+    )
+  $$,
+  '23514',
+  'new row for relation "runs" violates check constraint "runs_cost_nonnegative"',
+  'runs.cost_usd rejects NaN'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind, tokens)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect', -1)
+  $$,
+  '23514',
+  'new row for relation "steps" violates check constraint "steps_tokens_nonnegative"',
+  'steps.tokens rejects a negative value'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind, latency_ms)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect', -1)
+  $$,
+  '23514',
+  'new row for relation "steps" violates check constraint "steps_latency_nonnegative"',
+  'steps.latency_ms rejects a negative value'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind, cost_usd)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect', -0.01)
+  $$,
+  '23514',
+  'new row for relation "steps" violates check constraint "steps_cost_nonnegative"',
+  'steps.cost_usd rejects a negative value'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind, cost_usd)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect', 'NaN'::numeric)
+  $$,
+  '23514',
+  'new row for relation "steps" violates check constraint "steps_cost_nonnegative"',
+  'steps.cost_usd rejects NaN'
+);
+
+INSERT INTO public.runs (id, rep_id, trigger, status, prompt_version_id)
+VALUES (
+  '66666666-6666-4666-8666-666666666666',
+  'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  'manual',
+  'succeeded',
+  '11111111-1111-4111-8111-111111111111'
+);
+
+INSERT INTO public.steps (id, run_id, kind)
+VALUES (
+  '77777777-7777-4777-8777-777777777777',
+  '66666666-6666-4666-8666-666666666666',
+  'retrieval'
+);
+
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, parent_step_id, kind)
+    VALUES (
+      '22222222-2222-4222-8222-222222222222',
+      '77777777-7777-4777-8777-777777777777',
+      'filter'
+    )
+  $$,
+  '23503',
+  'insert or update on table "steps" violates foreign key constraint "steps_parent_step_id_fkey"',
+  'a step cannot use a parent from another run'
 );
 
 SELECT ok(
@@ -298,24 +454,32 @@ SELECT ok(
   'foreign key columns are indexed'
 );
 
--- Grants are local to this rolled-back transaction. They make the empty read
--- come from row level security rather than a missing privilege.
-GRANT SELECT, INSERT ON public.prompt_versions, public.runs, public.steps
-  TO anon, authenticated;
+SELECT is_empty(
+  $$
+    SELECT r.role_name, t.table_name, p.privilege_name
+    FROM (VALUES ('anon'), ('authenticated')) AS r(role_name)
+    CROSS JOIN (
+      VALUES ('prompt_versions'), ('runs'), ('steps')
+    ) AS t(table_name)
+    CROSS JOIN (
+      VALUES ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE')
+    ) AS p(privilege_name)
+    WHERE has_table_privilege(
+      r.role_name,
+      format('%I.%I', 'public', t.table_name),
+      p.privilege_name
+    )
+  $$,
+  'anon and authenticated lack select, insert, update, delete, and truncate'
+);
 
 SET LOCAL ROLE anon;
 
-SELECT is_empty(
-  $$SELECT id FROM public.prompt_versions$$,
+SELECT throws_ok(
+  $$SELECT * FROM public.prompt_versions$$,
+  '42501',
+  NULL,
   'anon cannot read prompt_versions'
-);
-SELECT is_empty(
-  $$SELECT id FROM public.runs$$,
-  'anon cannot read runs'
-);
-SELECT is_empty(
-  $$SELECT id FROM public.steps$$,
-  'anon cannot read steps'
 );
 SELECT throws_ok(
   $$
@@ -323,23 +487,208 @@ SELECT throws_ok(
     VALUES ('blocked', '1', 'synthetic')
   $$,
   '42501',
-  'new row violates row-level security policy for table "prompt_versions"',
-  'anon cannot insert a prompt version'
+  NULL,
+  'anon cannot insert prompt_versions'
+);
+SELECT throws_ok(
+  $$UPDATE public.prompt_versions SET name = 'blocked'$$,
+  '42501',
+  NULL,
+  'anon cannot update prompt_versions'
+);
+SELECT throws_ok(
+  $$DELETE FROM public.prompt_versions$$,
+  '42501',
+  NULL,
+  'anon cannot delete prompt_versions'
+);
+SELECT throws_ok(
+  $$TRUNCATE TABLE public.prompt_versions$$,
+  '42501',
+  NULL,
+  'anon cannot truncate prompt_versions'
+);
+
+SELECT throws_ok(
+  $$SELECT * FROM public.runs$$,
+  '42501',
+  NULL,
+  'anon cannot read runs'
+);
+SELECT throws_ok(
+  $$
+    INSERT INTO public.runs (rep_id, trigger, status, prompt_version_id)
+    VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'manual',
+      'running',
+      '11111111-1111-4111-8111-111111111111'
+    )
+  $$,
+  '42501',
+  NULL,
+  'anon cannot insert runs'
+);
+SELECT throws_ok(
+  $$UPDATE public.runs SET status = 'blocked'$$,
+  '42501',
+  NULL,
+  'anon cannot update runs'
+);
+SELECT throws_ok(
+  $$DELETE FROM public.runs$$,
+  '42501',
+  NULL,
+  'anon cannot delete runs'
+);
+SELECT throws_ok(
+  $$TRUNCATE TABLE public.runs$$,
+  '42501',
+  NULL,
+  'anon cannot truncate runs'
+);
+
+SELECT throws_ok(
+  $$SELECT * FROM public.steps$$,
+  '42501',
+  NULL,
+  'anon cannot read steps'
+);
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect')
+  $$,
+  '42501',
+  NULL,
+  'anon cannot insert steps'
+);
+SELECT throws_ok(
+  $$UPDATE public.steps SET kind = 'reflect'$$,
+  '42501',
+  NULL,
+  'anon cannot update steps'
+);
+SELECT throws_ok(
+  $$DELETE FROM public.steps$$,
+  '42501',
+  NULL,
+  'anon cannot delete steps'
+);
+SELECT throws_ok(
+  $$TRUNCATE TABLE public.steps$$,
+  '42501',
+  NULL,
+  'anon cannot truncate steps'
 );
 
 SET LOCAL ROLE authenticated;
 
-SELECT is_empty(
-  $$SELECT id FROM public.prompt_versions$$,
+SELECT throws_ok(
+  $$SELECT * FROM public.prompt_versions$$,
+  '42501',
+  NULL,
   'authenticated cannot read prompt_versions'
 );
-SELECT is_empty(
-  $$SELECT id FROM public.runs$$,
+SELECT throws_ok(
+  $$
+    INSERT INTO public.prompt_versions (name, version, content)
+    VALUES ('blocked', '1', 'synthetic')
+  $$,
+  '42501',
+  NULL,
+  'authenticated cannot insert prompt_versions'
+);
+SELECT throws_ok(
+  $$UPDATE public.prompt_versions SET name = 'blocked'$$,
+  '42501',
+  NULL,
+  'authenticated cannot update prompt_versions'
+);
+SELECT throws_ok(
+  $$DELETE FROM public.prompt_versions$$,
+  '42501',
+  NULL,
+  'authenticated cannot delete prompt_versions'
+);
+SELECT throws_ok(
+  $$TRUNCATE TABLE public.prompt_versions$$,
+  '42501',
+  NULL,
+  'authenticated cannot truncate prompt_versions'
+);
+
+SELECT throws_ok(
+  $$SELECT * FROM public.runs$$,
+  '42501',
+  NULL,
   'authenticated cannot read runs'
 );
-SELECT is_empty(
-  $$SELECT id FROM public.steps$$,
+SELECT throws_ok(
+  $$
+    INSERT INTO public.runs (rep_id, trigger, status, prompt_version_id)
+    VALUES (
+      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      'manual',
+      'running',
+      '11111111-1111-4111-8111-111111111111'
+    )
+  $$,
+  '42501',
+  NULL,
+  'authenticated cannot insert runs'
+);
+SELECT throws_ok(
+  $$UPDATE public.runs SET status = 'blocked'$$,
+  '42501',
+  NULL,
+  'authenticated cannot update runs'
+);
+SELECT throws_ok(
+  $$DELETE FROM public.runs$$,
+  '42501',
+  NULL,
+  'authenticated cannot delete runs'
+);
+SELECT throws_ok(
+  $$TRUNCATE TABLE public.runs$$,
+  '42501',
+  NULL,
+  'authenticated cannot truncate runs'
+);
+
+SELECT throws_ok(
+  $$SELECT * FROM public.steps$$,
+  '42501',
+  NULL,
   'authenticated cannot read steps'
+);
+SELECT throws_ok(
+  $$
+    INSERT INTO public.steps (run_id, kind)
+    VALUES ('22222222-2222-4222-8222-222222222222', 'reflect')
+  $$,
+  '42501',
+  NULL,
+  'authenticated cannot insert steps'
+);
+SELECT throws_ok(
+  $$UPDATE public.steps SET kind = 'reflect'$$,
+  '42501',
+  NULL,
+  'authenticated cannot update steps'
+);
+SELECT throws_ok(
+  $$DELETE FROM public.steps$$,
+  '42501',
+  NULL,
+  'authenticated cannot delete steps'
+);
+SELECT throws_ok(
+  $$TRUNCATE TABLE public.steps$$,
+  '42501',
+  NULL,
+  'authenticated cannot truncate steps'
 );
 
 RESET ROLE;
@@ -360,8 +709,22 @@ DELETE FROM public.runs
 WHERE id = '22222222-2222-4222-8222-222222222222';
 
 SELECT is_empty(
-  $$SELECT id FROM public.steps$$,
-  'deleting a run deletes its nested steps'
+  $$
+    SELECT id
+    FROM public.steps
+    WHERE run_id = '22222222-2222-4222-8222-222222222222'
+  $$,
+  'deleting a run removes its three-level step tree'
+);
+
+SELECT results_eq(
+  $$
+    SELECT id
+    FROM public.steps
+    WHERE run_id = '66666666-6666-4666-8666-666666666666'
+  $$,
+  $$VALUES ('77777777-7777-4777-8777-777777777777'::uuid)$$,
+  'deleting one run leaves a step in another run'
 );
 
 SELECT * FROM finish();
